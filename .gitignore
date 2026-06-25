@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local tooling
+.claude/
+
+# Database stores (generated at runtime)
+store/
+srvstore/
+
+# Logs
+*.log

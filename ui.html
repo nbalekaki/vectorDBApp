@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vectorDBApp — console</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+  .sub { opacity: .65; margin-top: 0; }
+  fieldset { border: 1px solid #8884; border-radius: 8px; margin: 1.25rem 0; padding: 1rem 1.25rem; }
+  legend { font-weight: 600; padding: 0 .4rem; }
+  label { display: block; margin: .6rem 0 .2rem; font-weight: 500; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid #8886;
+                    border-radius: 6px; font: inherit; background: #0001; }
+  .row { display: flex; gap: 1rem; }
+  .row > div { flex: 1; }
+  button { margin-top: .9rem; padding: .55rem 1.1rem; border: 0; border-radius: 6px;
+           background: #2563eb; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: #1d4ed8; }
+  pre { background: #0002; padding: .8rem; border-radius: 6px; overflow-x: auto; min-height: 1.4rem;
+        white-space: pre-wrap; word-break: break-word; }
+  .ok   { border-left: 3px solid #16a34a; padding-left: .6rem; }
+  .err  { border-left: 3px solid #dc2626; padding-left: .6rem; }
+  .bar  { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+  .muted { opacity: .65; font-size: .85rem; }
+</style>
+</head>
+<body>
+  <h1>vectorDBApp console</h1>
+  <p class="sub">Form UI for the REST endpoints. Served by <code>vectordb_server.py</code> (same origin — no CORS).</p>
+
+  <div class="bar">
+    <button type="button" onclick="health()">GET /health</button>
+    <button type="button" onclick="stats()">GET /stats</button>
+    <span id="status" class="muted"></span>
+  </div>
+
+  <fieldset>
+    <legend>POST /add</legend>
+    <div class="row">
+      <div>
+        <label for="add-id">id</label>
+        <input id="add-id" placeholder="cat">
+      </div>
+      <div>
+        <label for="add-vec">vector (comma-separated)</label>
+        <input id="add-vec" placeholder="0.9, 0.1, 0.2">
+      </div>
+    </div>
+    <label for="add-meta">metadata (JSON, optional)</label>
+    <input id="add-meta" placeholder='{"topic": "animal"}'>
+    <button type="button" onclick="add()">Add vector</button>
+    <pre id="add-out"></pre>
+  </fieldset>
+
+  <fieldset>
+    <legend>POST /query</legend>
+    <div class="row">
+      <div>
+        <label for="q-vec">vector (comma-separated)</label>
+        <input id="q-vec" placeholder="0.85, 0.15, 0.15">
+      </div>
+      <div>
+        <label for="q-k">k</label>
+        <input id="q-k" type="number" value="3" min="1">
+      </div>
+    </div>
+    <label for="q-where">where filter (JSON, optional)</label>
+    <input id="q-where" placeholder='{"topic": "tech"}'>
+    <button type="button" onclick="query()">Run query</button>
+    <pre id="q-out"></pre>
+  </fieldset>
+
+  <fieldset>
+    <legend>GET /get/&lt;id&gt;</legend>
+    <label for="get-id">id</label>
+    <input id="get-id" placeholder="cat">
+    <button type="button" onclick="getOne()">Fetch record</button>
+    <pre id="get-out"></pre>
+  </fieldset>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function show(el, data, ok) {
+  el.textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+  el.className = ok ? "ok" : "err";
+}
+
+// "0.9, 0.1, 0.2" -> [0.9, 0.1, 0.2]; throws on a non-number
+function parseVec(s) {
+  const v = s.split(",").map(x => x.trim()).filter(x => x !== "").map(Number);
+  if (!v.length || v.some(Number.isNaN)) throw new Error("vector must be comma-separated numbers");
+  return v;
+}
+
+// parse optional JSON field; "" -> undefined
+function parseJSON(s, name) {
+  s = s.trim();
+  if (!s) return undefined;
+  try { return JSON.parse(s); }
+  catch { throw new Error(`${name} must be valid JSON`); }
+}
+
+async function call(method, path, body) {
+  const opts = { method };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({ error: "non-JSON response" }));
+  return { ok: r.ok, data };
+}
+
+async function health() {
+  const { ok, data } = await call("GET", "/health");
+  $("status").textContent = ok ? "● online" : "● error";
+}
+
+async function stats() {
+  const { ok, data } = await call("GET", "/stats");
+  $("status").textContent = ok ? JSON.stringify(data) : "stats error";
+}
+
+async function add() {
+  const out = $("add-out");
+  try {
+    const body = { id: $("add-id").value.trim(), vector: parseVec($("add-vec").value) };
+    const meta = parseJSON($("add-meta").value, "metadata");
+    if (meta !== undefined) body.metadata = meta;
+    if (!body.id) throw new Error("id is required");
+    const { ok, data } = await call("POST", "/add", body);
+    show(out, data, ok);
+  } catch (e) { show(out, e.message, false); }
+}
+
+async function query() {
+  const out = $("q-out");
+  try {
+    const body = { vector: parseVec($("q-vec").value), k: Number($("q-k").value) || 3 };
+    const where = parseJSON($("q-where").value, "where");
+    if (where !== undefined) body.where = where;
+    const { ok, data } = await call("POST", "/query", body);
+    show(out, data, ok);
+  } catch (e) { show(out, e.message, false); }
+}
+
+async function getOne() {
+  const out = $("get-out");
+  const id = $("get-id").value.trim();
+  if (!id) return show(out, "id is required", false);
+  const { ok, data } = await call("GET", "/get/" + encodeURIComponent(id));
+  show(out, data, ok);
+}
+
+health();
+</script>
+</body>
+</html>
